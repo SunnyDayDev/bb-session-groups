@@ -1,0 +1,172 @@
+.bb-session-groups-row,
+.bb-session-groups-source {
+  opacity: 0.55;
+}
+:is(.bb-session-groups-thread, .bb-session-groups-source):is(:hover, :focus-within),
+.bb-session-groups-heading:is(:hover, :has(:focus-visible)) {
+  opacity: 0.9;
+}
+.bb-session-groups-source-hidden {
+  display: none !important;
+}
+.bb-session-groups-heading,
+.bb-session-groups-thread {
+  display: flex;
+  align-items: center;
+  min-height: var(--bb-sidebar-row-height, 1.75rem);
+  gap: 0.25rem;
+  padding-inline-start: 0.5rem;
+  border-radius: 0.375rem;
+}
+.bb-session-groups-thread:is(:hover, :has(:focus-visible)) {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+.bb-session-groups-toggle {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  flex: 1;
+  gap: 0.375rem;
+  border-radius: 0.375rem;
+  text-align: start;
+  cursor: pointer;
+}
+.bb-session-groups-toggle span:nth-child(2),
+.bb-session-groups-thread-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bb-session-groups-sleep {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 0 1rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.bb-session-groups-sleep sup {
+  top: -0.3em;
+  font-size: 0.7em;
+}
+.bb-session-groups-chevron {
+  flex-shrink: 0;
+  transition: transform 150ms;
+}
+.bb-session-groups-toggle[aria-expanded="true"] .bb-session-groups-chevron {
+  transform: rotate(90deg);
+}
+.bb-session-groups-archive,
+.bb-session-groups-thread-actions {
+  display: grid;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+.bb-session-groups-thread-actions:hover {
+  background: var(--state-hover);
+}
+@media (hover: hover) {
+  .bb-session-groups-heading:not(:hover, :has(:focus-visible)) .bb-session-groups-archive,
+  .bb-session-groups-thread:not(:hover, :focus-within, [data-menu-open="true"])
+    .bb-session-groups-thread-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.bb-session-groups-children {
+  padding-inline-start: 0.75rem;
+}
+.bb-session-groups-children > * {
+  margin-block-start: 0.125rem;
+}
+.bb-session-groups-thread[data-selected="true"] {
+  background: var(--state-active);
+  color: var(--sidebar-foreground);
+}
+.bb-session-groups-thread[data-selected="true"],
+.bb-session-groups-source[data-sidebar-thread-selected] {
+  opacity: 1;
+}
+.bb-session-groups-thread-content,
+.bb-session-groups-thread > form {
+  flex: 1;
+  min-width: 0;
+}
+.bb-session-groups-thread-content a {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--bb-sidebar-row-height, 1.75rem);
+}
+.bb-session-groups-thread input {
+  width: 100%;
+  padding: 0.125rem 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--background);
+}
+.bb-session-groups-dialog {
+  box-sizing: border-box;
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  padding: 1rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 0.875rem;
+}
+.bb-session-groups-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+.bb-session-groups-dialog h2 {
+  margin-bottom: 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.bb-session-groups-dialog ul {
+  max-height: 14rem;
+  margin-block: 0.5rem;
+  overflow: auto;
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+.bb-session-groups-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.bb-session-groups-dialog-actions button {
+  min-height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding-inline: 0.75rem;
+  cursor: pointer;
+}
+.bb-session-groups-dialog-actions button:last-child {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.bb-session-groups-dialog-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.bb-session-groups-icon {
+  width: 1rem;
+  flex-shrink: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.bb-session-groups-group:not([data-session-group="inactive"]) .bb-session-groups-row {
+  opacity: 1;
+}

@@ -1,0 +1,277 @@
+import plugin from "./server.ts";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sessionPlan } from "./inactivity.ts";
+
+const old = {
+  id: "root",
+  projectId: "p",
+  originPluginId: null,
+  visibility: "visible",
+  archivedAt: null,
+  createdAt: 1,
+  updatedAt: 2,
+  latestAttentionAt: 0,
+  runtime: { displayStatus: "idle" },
+  queuedWork: "none",
+  activity: {},
+  parentThreadId: null,
+  sourceThreadId: null,
+  lifecycleOwnerThreadId: null,
+};
+
+const tagged = { ...old, id: "b", originPluginId: "example" };
+const target = { projectId: "p", timeZone: "UTC" };
+function harness(rows, metadata = {}, groups = [], inactive = true) {
+  let rpc, settings;
+  const calls = [],
+    batches = [];
+  const threads = {
+    list: async ({ archived, offset, limit }) =>
+      rows.filter((t) => (t.archivedAt !== null) === archived).slice(offset, offset + limit),
+    count: async () => ({ total: rows.length }),
+    experimental_listPluginMetadata: async ({ pluginId, threadIds }) => {
+      batches.push([pluginId, threadIds]);
+      return {
+        threads: threadIds
+          .filter((id) => metadata[id])
+          .map((threadId) => ({ threadId, metadata: metadata[threadId] })),
+      };
+    },
+    archive: async ({ threadId }) => {
+      calls.push(threadId);
+      return { archivedThreadIds: [threadId] };
+    },
+  };
+  plugin({
+    sdk: { threads },
+    settings: {
+      define: (defs) => {
+        settings = defs;
+        return { get: async () => ({ groups: JSON.stringify(groups), inactive }) };
+      },
+    },
+    rpc: { register: (_, handlers) => (rpc = handlers) },
+  });
+  return { rpc, calls, batches, threads, settings };
+}
+test("Метка объединяет создателей, не раскрывает метаданные и имеет приоритет над правилами", async () => {
+  const rows = [
+    old,
+    tagged,
+    { ...tagged, id: "c", originPluginId: "second" },
+    { ...old, id: "d", title: "MY issue", providerId: "agent" },
+  ];
+  const { rpc, batches } = harness(
+    rows,
+    { b: { sessionGroup: " Review ", private: "secret" }, c: { sessionGroup: "Review" } },
+    [
+      { name: "Issues", match: { titleContains: "issue", providerId: "agent" } },
+      { name: "All", match: { projectId: "p" } },
+      { name: "Review", label: "Проверка", collapsed: false, icon: "🔍" },
+    ],
+  );
+  const view = await rpc.list_groups(target);
+  assert.deepEqual(
+    view.groups.map((g) => [g.label, g.ids]),
+    [
+      ["Issues", ["d"]],
+      ["All", ["root"]],
+      ["Проверка", ["b", "c"]],
+    ],
+  );
+  assert.equal(view.groups[2].collapsed, false);
+  assert.equal(view.groups[2].icon, "🔍");
+  assert.ok(!JSON.stringify(view).includes("secret"));
+  assert.deepEqual(batches, [
+    ["example", ["b"]],
+    ["second", ["c"]],
+  ]);
+  assert.deepEqual((await rpc.preview_archive(target)).threads, []);
+});
+test("Метаданные правила, запасная группа и выключение неактивных", async () => {
+  const rules = [{ name: "Review", match: { metadata: { role: "reviewer" } } }];
+  const { rpc } = harness([old, tagged], { b: { role: "reviewer" } }, rules);
+  assert.deepEqual(
+    (await rpc.list_groups(target)).groups.map((g) => g.label),
+    ["Review", "Неактивные"],
+  );
+  const disabled = harness([old, tagged], { b: { role: "reviewer" } }, rules, false);
+  assert.deepEqual(
+    (await disabled.rpc.list_groups(target)).groups.map((g) => g.label),
+    ["Review"],
+  );
+  assert.deepEqual((await disabled.rpc.preview_archive(target)).threads, []);
+  await disabled.rpc.archive_inactive({ ...target, threadIds: ["root"] });
+  assert.deepEqual(disabled.calls, []);
+});
+test("Некорректные правила отклоняются при сохранении", () => {
+  const schema = harness([]).settings.groups.experimental_schema;
+  for (const value of [
+    "!",
+    '[{"name":"a","match":{}}]',
+    '[{"name":"a"},{"name":" a"}]',
+    '[{"name":"a","match":{"unknown":true}}]',
+  ])
+    assert.equal(schema.safeParse(value).success, false);
+});
+test("Более 200 тредов и ошибка чтения меток", async () => {
+  const rows = Array.from({ length: 203 }, (_, id) => ({ ...tagged, id: String(id) }));
+  const { rpc, batches, threads, calls } = harness(rows, { 202: { sessionGroup: "Last" } });
+  assert.deepEqual((await rpc.list_groups(target)).groups[0].ids, ["202"]);
+  assert.deepEqual(
+    batches.map((b) => b[1].length),
+    [200, 3],
+  );
+  threads.experimental_listPluginMetadata = async () => {
+    throw Error("offline");
+  };
+  await assert.rejects(rpc.archive_inactive({ ...target, threadIds: ["0"] }), /offline/);
+  assert.deepEqual(calls, []);
+});
+test("Смена метки и связи между просмотром и архивом", async () => {
+  const rows = [old, tagged, { ...old, id: "safe" }],
+    metadata = {};
+  const { rpc, calls } = harness(rows, metadata);
+  const { threads } = await rpc.preview_archive(target);
+  assert.equal(threads.length, 3);
+  metadata.b = { sessionGroup: "Review" };
+  rows.push({ ...old, id: "hidden", visibility: "hidden", parentThreadId: old.id });
+  assert.deepEqual(await rpc.archive_inactive({ ...target, threadIds: threads.map((t) => t.id) }), {
+    archived: 1,
+    skipped: 2,
+    failed: 0,
+  });
+  assert.deepEqual(calls, ["safe"]);
+});
+for (const relation of ["parentThreadId", "sourceThreadId", "lifecycleOwnerThreadId"]) {
+  test("Каскад через " + relation, async () => {
+    const { rpc } = harness([
+      old,
+      { ...old, id: "middle", archivedAt: 4, parentThreadId: old.id },
+      { ...tagged, [relation]: "middle", visibility: "hidden" },
+    ]);
+    assert.deepEqual((await rpc.preview_archive(target)).threads, []);
+  });
+}
+test("Порядок, дубликаты и изоляция проектов", async () => {
+  const { groupThreads } = await import("./groups.ts");
+  const group = { key: "named:r", ids: ["b", "a", "c", "h", "x"] };
+  const data = [
+    tagged,
+    tagged,
+    { ...old, id: "a" },
+    { ...old, id: "c", projectId: "q" },
+    { ...old, id: "h", isHidden: true },
+    { ...old, id: "x", isArchived: true },
+  ];
+  for (const rows of [data, data.toReversed()]) {
+    const projects = groupThreads(rows, [group]);
+    assert.deepEqual(
+      projects.get("p")[0].threads.map((t) => t.id),
+      ["a", "b"],
+    );
+    assert.deepEqual(
+      projects.get("q")[0].threads.map((t) => t.id),
+      ["c"],
+    );
+  }
+});
+test("Маски только после вставки, смешанный контейнер и замена DOM", async () => {
+  const { parseHTML } = await import("linkedom");
+  const { syncMasks } = await import("./masks.ts");
+  const { document } = parseHTML(
+    '<html><body><section><div data-sidebar-windowed-item><div data-sidebar-rename-row><a data-sidebar-thread-id="b"></a></div><div data-sidebar-rename-row><a data-sidebar-thread-id="manual"></a></div></div></section></body></html>',
+  );
+  const body = document.querySelector("section");
+  const group = { body, projectId: "p" };
+  const data = new Map([["p", [{ key: "named:r", threads: [tagged] }]]]);
+  const masks = new Set();
+  const sync = () => syncMasks(document, [group], data, masks);
+  sync();
+  assert.equal(masks.size, 0);
+  const marker = document.createElement("div");
+  marker.dataset.sessionGroup = "named:r";
+  body.append(marker);
+  sync();
+  sync();
+  assert.equal(masks.size, 1);
+  assert.ok(masks.has(body.querySelector("[data-sidebar-rename-row]")));
+  const row = [...masks][0];
+  row.replaceWith(row.cloneNode(true));
+  sync();
+  assert.equal(row.classList.length, 0);
+  assert.equal(masks.size, 1);
+  marker.remove();
+  sync();
+  assert.equal(masks.size, 0);
+  assert.equal(body.querySelector("[data-sidebar-rename-row]").classList.length, 0);
+});
+test("Смена местного дня и незавершённый запрос", async () => {
+  const { inactivityWindow } = await import("./inactivity.ts");
+  const t = { ...old, updatedAt: Date.parse("2026-12-13T20:59Z") };
+  const midnight = Date.parse("2026-12-14T21:00Z");
+  assert.equal(inactivityWindow("Europe/Moscow", midnight - 1)(t), false);
+  assert.equal(inactivityWindow("Europe/Moscow", midnight)(t), true);
+  assert.equal(inactivityWindow("Europe/Moscow", midnight)({ ...t, hasPendingInteraction: true }), false);
+});
+
+test("Не предлагать каскад без гарантии состава, даже если все дети неактивны", async () => {
+  const child = { ...old, id: "child", parentThreadId: old.id };
+  const { visible, plan } = sessionPlan([old, child], "UTC");
+  assert.deepEqual(visible, [old, child]);
+  assert.deepEqual(plan, [child]);
+});
+
+test("Идентификатор пакета соответствует session-groups", async () => {
+  const { default: manifest } = await import("./package.json", { with: { type: "json" } });
+  assert.equal(manifest.name, "bb-plugin-session-groups");
+});
+
+test("Отключение между просмотром и подтверждением сохраняет сессии", async () => {
+  const { threads, settings, calls } = harness([old]);
+  assert.equal(settings.inactive.default, true);
+  let rpc,
+    enabled = true;
+  plugin({
+    sdk: { threads },
+    settings: { define: () => ({ get: async () => ({ groups: "[]", inactive: enabled }) }) },
+    rpc: { register: (_, handlers) => (rpc = handlers) },
+  });
+  assert.equal((await rpc.preview_archive(target)).threads.length, 1);
+  enabled = false;
+  const result = await rpc.archive_inactive({ ...target, threadIds: ["root"] });
+  assert.equal(result.skipped, 1);
+  assert.equal(calls.length, 0);
+  enabled = true;
+  assert.equal((await rpc.list_groups(target)).groups[0].key, "inactive");
+});
+
+test("Неполный список связей запрещает архив", async () => {
+  const { threads, rpc, calls } = harness([old]);
+  threads.count = async () => ({ total: 2 });
+  await assert.rejects(rpc.preview_archive(target), /связи/);
+  await assert.rejects(rpc.archive_inactive({ ...target, threadIds: ["root"] }), /связи/);
+  assert.deepEqual(calls, []);
+});
+
+test("Метка с именем inactive не даёт разрешения на архив", async () => {
+  const { rpc } = harness([tagged], { b: { sessionGroup: "inactive" } });
+  assert.equal((await rpc.list_groups(target)).groups[0].key, "named:inactive");
+  assert.deepEqual((await rpc.preview_archive(target)).threads, []);
+});
+
+test("Новая метка в ходе операции защищает следующий тред", async () => {
+  const metadata = {};
+  const { rpc, threads } = harness([old, tagged], metadata);
+  threads.archive = async ({ threadId }) => {
+    assert.equal(threadId, old.id);
+    metadata.b = { sessionGroup: "Проверка" };
+    return { archivedThreadIds: [old.id] };
+  };
+  assert.deepEqual(await rpc.archive_inactive({ ...target, threadIds: [old.id, tagged.id] }), {
+    archived: 1,
+    skipped: 1,
+    failed: 0,
+  });
+});

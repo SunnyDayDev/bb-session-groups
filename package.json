@@ -1,0 +1,66 @@
+{
+  "name": "bb-plugin-session-groups",
+  "version": "0.3.0",
+  "type": "module",
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.255",
+    "node": ">=24"
+  },
+  "bb": {
+    "name": "Session Groups",
+    "description": "Соберите связанные сессии в сворачиваемые группы внутри каждого проекта и уберите неактивные чаты из основного списка.",
+    "branding": {
+      "icon": "Layers"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fission-ai/openspec": "^2.4.0",
+    "@get-bb/plugin-sdk": "0.6.255",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.3.0",
+    "linkedom": "^0.18.15",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sonner": "^2.0.8",
+    "tsx": "^4.23.16",
+    "typescript": "^5.7.0"
+  },
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build .",
+    "test": "node --import tsx --test *.test.mjs",
+    "test:bundle": "npm run build && TEST_BUNDLE=1 node --test sidebar.test.mjs",
+    "format:check": "prettier --check '*.ts' '*.tsx' '*.mjs' app.css",
+    "spec:check": "openspec doctor && openspec validate --all --strict --no-interactive"
+  },
+  "description": "Соберите связанные сессии в сворачиваемые группы внутри каждого проекта и уберите неактивные чаты из основного списка.",
+  "keywords": [
+    "bb-plugin",
+    "sidebar",
+    "threads",
+    "grouping",
+    "archive"
+  ],
+  "bbMarketplace": {
+    "category": "thread-management"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SunnyDayDev/bb-session-groups.git"
+  },
+  "license": "MIT",
+  "overrides": {
+    "skills": {
+      "tar": "8.1.10"
+    }
+  }
+}
