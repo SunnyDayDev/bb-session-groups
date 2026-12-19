@@ -3,6 +3,7 @@ import {
   experimental_useProviders,
   experimental_useSidebarThreads,
   useRpc,
+  useSettings,
 } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -11,6 +12,7 @@ import { SessionGroup } from "./sidebar";
 import type { rpcContract } from "./server";
 import { groupThreads } from "./groups";
 import { syncMasks } from "./masks";
+import { GroupSettings } from "./settings";
 import "./app.css";
 
 type Methods = typeof rpcContract;
@@ -37,6 +39,7 @@ const activityZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "
 
 function SessionGroupsSidebar() {
   const rpc = useRpc<Methods>();
+  const { values } = useSettings();
   const { threads } = experimental_useSidebarThreads();
   const { providers } = experimental_useProviders();
   const [snapshot, setSnapshot] = useState<Snapshot>([]);
@@ -100,7 +103,7 @@ function SessionGroupsSidebar() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [refresh, threads.length]);
+  }, [refresh, threads.length, values?.groups, values?.inactive]);
 
   const byProject = useMemo(() => groupThreads(threads, snapshot), [threads, snapshot]);
   const providerIcons = useMemo(
@@ -334,5 +337,6 @@ function ArchiveDialog({
 }
 
 export default definePluginApp((app) => {
+  app.slots.settingsSection({ id: "group-editor", title: "Группы сессий", component: GroupSettings });
   app.slots.experimental_appOverlay({ id: "session-groups", component: SessionGroupsSidebar });
 });

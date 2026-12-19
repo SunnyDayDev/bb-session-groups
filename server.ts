@@ -22,6 +22,10 @@ const snapshot = z.object({
   groups: z.array(groupSchema),
 });
 export const rpcContract = defineRpcContract({
+  save_groups: {
+    input: z.object({ expected: z.string(), groups: z.string().max(65536) }),
+    output: z.object({ groups: z.string(), conflict: z.boolean() }),
+  },
   list_groups: {
     input: z.object({ timeZone }),
     output: snapshot,
@@ -42,9 +46,8 @@ export default function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
     groups: {
       type: "string",
-      label: "Группы и правила по порядку (JSON)",
+      label: "Исходные правила (JSON) для ручной правки",
       default: "[]",
-      experimental_multiline: true,
       experimental_schema: z
         .string()
         .max(65536)
@@ -95,7 +98,23 @@ export default function plugin(bb: BbPluginApi) {
     return { groups, plan };
   }
 
+  // Serialize the read/check/write sequence across editor windows.
+  let pending = Promise.resolve();
   bb.rpc.register(rpcContract, {
+    async save_groups({ expected, groups }) {
+      const save = pending.then(async () => {
+        const current = await settings.get();
+        if (current.groups !== expected) return { groups: current.groups, conflict: true };
+        parseRules(groups);
+        const saved = await settings.experimental_set({ groups });
+        return { groups: saved.groups, conflict: false };
+      });
+      pending = save.then(
+        () => {},
+        () => {},
+      );
+      return save;
+    },
     async list_groups({ timeZone }) {
       const { groups } = await loadPlan(timeZone, false);
       return { groups };
