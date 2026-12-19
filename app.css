@@ -170,3 +170,236 @@
 .bb-session-groups-group:not([data-session-group="inactive"]) .bb-session-groups-row {
   opacity: 1;
 }
+
+.bb-session-editor {
+  container-type: inline-size;
+  display: grid;
+  gap: 0.625rem;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+
+  & :is(p, small, .sg-details > .sg-line:last-child) {
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+    margin: 0;
+  }
+  & strong {
+    font-weight: 600;
+  }
+  & svg {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+  }
+  & :is(button, input, select, textarea) {
+    font: inherit;
+    color: inherit;
+    border-radius: 0.4rem;
+    min-width: 0;
+  }
+  & :is(button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  & :is(input:not([type="checkbox"]), select, textarea, .sg-actions button:not(.sg-remove)) {
+    border: 1px solid var(--border);
+    background: var(--background);
+    padding: 0.35rem 0.6rem;
+    min-height: 2rem;
+  }
+  & textarea {
+    resize: vertical;
+  }
+  & button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 0.375rem;
+    cursor: pointer;
+    min-height: 1.875rem;
+    border: 0;
+    background: transparent;
+  }
+  & button:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+  & button:enabled:hover,
+  & .sg-actions button:enabled:hover {
+    background: var(--muted);
+  }
+  & .sg-item,
+  & .sg-empty {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 0.625rem;
+  }
+  & .sg-empty {
+    padding: 1rem;
+    text-align: center;
+    border-style: dashed;
+  }
+  & :is(.sg-line, .sg-head, .sg-actions, .sg-condition) {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  & .sg-head {
+    flex-wrap: nowrap;
+    gap: 0;
+    padding: 0.3rem;
+  }
+  & .sg-head > button:not(.sg-summary) {
+    color: var(--muted-foreground);
+  }
+  & .sg-summary {
+    flex: 1;
+    justify-content: flex-start;
+    gap: 0.625rem;
+    padding: 0.45rem;
+    text-align: start;
+  }
+  & .sg-summary > svg {
+    color: var(--muted-foreground);
+    width: 0.875rem;
+  }
+  & .sg-glyph {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    flex: none;
+    background: var(--muted);
+    border-radius: 0.5rem;
+    font-size: 1rem;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  & .sg-details {
+    display: grid;
+    min-width: 0;
+    gap: 0.22rem;
+  }
+  & code {
+    color: var(--muted-foreground);
+    font-size: 0.77rem;
+  }
+  & .sg-chip {
+    background: color-mix(in srgb, var(--foreground) 5%, transparent);
+    padding: 0.08rem 0.4rem;
+    border-radius: 0.3rem;
+  }
+  & .sg-form {
+    display: grid;
+    gap: 0.875rem;
+    border-top: 1px solid var(--border);
+    padding: 1rem;
+    min-width: 0;
+  }
+  & .sg-fields {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  }
+  & .sg-fields input {
+    display: block;
+    width: 100%;
+    margin-top: 0.25rem;
+  }
+  & label {
+    min-width: 0;
+  }
+  & .sg-icon {
+    width: 3.75rem;
+    text-align: center;
+    margin-inline: 0.25rem;
+  }
+  & [aria-pressed] {
+    width: 2rem;
+    height: 2rem;
+    font-size: 1rem;
+  }
+  & [aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px var(--foreground);
+    background: var(--muted);
+  }
+  & [type="checkbox"] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--primary);
+    cursor: pointer;
+  }
+  & .sg-conditions {
+    min-width: 0;
+    border-top: 1px solid var(--border);
+    padding-top: 0.875rem;
+  }
+  & .sg-condition {
+    margin-top: 0.5rem;
+    align-items: flex-start;
+  }
+  & .sg-condition > :is(input, textarea, select) {
+    flex: 1 1 6rem;
+  }
+  & .sg-condition > select:first-child {
+    flex: 0 1 12rem;
+  }
+  & .sg-condition > input[list] {
+    flex-grow: 2;
+  }
+  & .sg-actions {
+    justify-content: space-between;
+  }
+  & .sg-conditions .sg-actions {
+    margin-top: 0.75rem;
+  }
+  & .sg-actions .sg-remove,
+  & [role="alert"] {
+    color: var(--destructive);
+  }
+  & .sg-footer {
+    position: sticky;
+    bottom: 0;
+    background: var(--background);
+    padding-block: 0.375rem;
+  }
+  & [role="alert"] {
+    margin-bottom: 0.5rem;
+  }
+  & .sg-footer .sg-actions button.sg-save {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: transparent;
+  }
+  & .sg-footer .sg-actions button.sg-save:hover {
+    opacity: 0.85;
+  }
+  @container (max-width: 28rem) {
+    & .sg-form {
+      padding: 0.75rem;
+    }
+    & .sg-summary {
+      gap: 0.4rem;
+    }
+    & .sg-condition > select:first-child {
+      flex-basis: 100%;
+    }
+    & .sg-condition {
+      padding: 0.5rem;
+      background: var(--muted);
+      border-radius: 0.5rem;
+    }
+    & .sg-condition > :is(select, input, textarea) {
+      flex-basis: 40%;
+    }
+  }
+}

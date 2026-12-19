@@ -275,3 +275,31 @@ test("Новая метка в ходе операции защищает сле
     failed: 0,
   });
 });
+
+test("Сохранение меняет только groups и отклоняет конфликт, неверное правило и вторую запись", async () => {
+  const values = { groups: "[]", inactive: false };
+  const writes = [];
+  let rpc;
+  plugin({
+    sdk: { threads: {} },
+    settings: {
+      define: () => ({
+        get: async () => ({ ...values }),
+        experimental_set: async (patch) => {
+          writes.push(patch);
+          return Object.assign(values, patch);
+        },
+      }),
+    },
+    rpc: { register: (_, handlers) => (rpc = handlers) },
+  });
+  const groups = '[{"name":"tag"}]';
+  const save = (next) => rpc.save_groups({ expected: "[]", groups: next });
+  await assert.rejects(save('[{"name":""}]'));
+  const [a, b] = await Promise.all([save(groups), save("[]")]);
+  assert.deepEqual(a, { conflict: false, groups });
+  assert.deepEqual(b, { conflict: true, groups });
+  assert.deepEqual(await save("[]"), b);
+  assert.deepEqual(writes, [{ groups }]);
+  assert.equal(values.inactive, false);
+});
