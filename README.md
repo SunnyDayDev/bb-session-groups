@@ -1,5 +1,6 @@
 # Session Groups
 
+[![Checks](https://github.com/SunnyDayDev/bb-session-groups/actions/workflows/check.yml/badge.svg)](https://github.com/SunnyDayDev/bb-session-groups/actions/workflows/check.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Сверните связанные сессии в одну строку со счётчиком в боковой панели [bb](https://getbb.app). У каждого проекта свои группы. Новая сессия увеличит счётчик, а свёрнутая группа останется закрытой.
@@ -97,7 +98,7 @@ await bb.sdk.threads.updatePluginMetadata({
 
 ## Разработка
 
-Нужны Node.js 24+ и npm. OpenSpec установлен в проекте. Проверки выполняются без запущенного bb. Для GitHub Actions подготовлен [шаблон](ci/check.yml). Чтобы включить проверки на push и pull request, поместите его в `.github/workflows/check.yml`.
+Нужны Node.js 24+ и npm. OpenSpec установлен в проекте. [GitHub Actions](.github/workflows/check.yml) запускает проверки при каждом pull request и отправке изменений в `main`. Для этих проверок запускать bb не требуется.
 
 ```sh
 npm ci
