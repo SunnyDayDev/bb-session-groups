@@ -51,7 +51,8 @@
     "archive"
   ],
   "bbMarketplace": {
-    "category": "thread-management"
+    "category": "thread-management",
+    "screenshots": ["./screenshots/review.png"]
   },
   "repository": {
     "type": "git",
