@@ -184,6 +184,208 @@ test("Список сессий и редактор групп в интерфе
   assert.equal(masked(), 0);
   assert.equal(buttons().length, 0);
 
+  await react.act(async () => root.render(null));
+  document.querySelector("section").remove();
+  preferences.organizationMode = "project";
+  threads = [
+    { ...b, id: "a", projectId: "A", title: "Plan the launch" },
+    { ...b, projectId: "B", parentThreadId: "a", title: "Draft illustrations" },
+    { ...b, id: "c", projectId: "C", parentThreadId: "b", title: "Gather feedback" },
+    { ...b, id: "travel", projectId: "B", title: "Travel plans" },
+  ];
+  const originalCall = rpc.call;
+  const review = {
+    key: "named:review",
+    label: "Review",
+    collapsed: false,
+    ids: threads.filter((row) => row.title.includes("illustrations")).map((row) => row.id),
+  };
+  rpc.call = async () => ({ groups: [review] });
+  const list = document.createElement("aside");
+  document.body.append(list);
+  const registry = new WeakMap();
+  window[Symbol.for("bb.sidebar.threadScope.v1")] = registry;
+  let revision = 0;
+  function publish(element, threadIds, state = "ready") {
+    registry.set(element, { revision: ++revision, state, ...(threadIds && { threadIds }) });
+    element.setAttribute("data-sidebar-thread-scope", "1:" + revision);
+  }
+  const section = (project, ids) => `<section data-sidebar-project-id="${project}">
+    <header data-sidebar-sticky-tier="label"></header><div class="mt-1">
+    ${ids.map((id) => `<div data-sidebar-rename-row><a data-sidebar-thread-id="${id}"></a></div>`).join("")}</div></section>`;
+  const tree = section("A", ["a", "b", "c"]);
+  const separate = section("B", ["travel"]);
+  const tick = async (change) => {
+    await react.act(async () => {
+      change?.();
+      await new Promise(setImmediate);
+    });
+    await react.act(async () => {
+      await new Promise(setImmediate);
+    });
+  };
+  const views = [];
+  for (const [html, ids] of [
+    [tree, ["a", "b", "c"]],
+    [separate, ["travel"]],
+    [tree + separate, ["a", "b", "c", "travel"]],
+  ]) {
+    await tick(() => {
+      publish(list, ids);
+      list.innerHTML = html;
+    });
+    if (!views.length) await render();
+    await tick();
+    views.push(
+      [...list.querySelectorAll('a[data-sidebar-thread-id="b"]')].filter(
+        (a) => !a.closest(".bb-session-groups-source-hidden"),
+      ).length,
+    );
+    if (ids.includes("travel")) assert.ok(list.querySelector('[data-sidebar-thread-id="travel"]'));
+  }
+  assert.deepEqual(views, [1, 0, 1]);
+  assert.deepEqual(
+    buttons().map((el) => el.textContent),
+    ["Review (1)"],
+  );
+  assert.equal(masked(), 1);
+  const second = document.createElement("aside");
+  second.innerHTML = tree + separate;
+  await tick(() => {
+    publish(second, ["travel"]);
+    document.body.append(second);
+  });
+  assert.equal(masked(), 1);
+  assert.equal(second.querySelector("[data-session-group]"), null);
+  const native = list.querySelector('[data-sidebar-thread-id="b"]');
+  await tick(() => (native.dataset.sidebarThreadId = "other"));
+  assert.equal(masked(), 0);
+  await tick(() => (native.dataset.sidebarThreadId = "b"));
+  assert.equal(masked(), 1);
+  for (const change of [
+    () => publish(list, ["travel"]),
+    () => publish(list, []),
+    () => publish(list, undefined, "loading"),
+    () => publish(list, undefined, "error"),
+    () => list.removeAttribute("data-sidebar-thread-scope"),
+    () => {
+      registry.delete(list);
+      list.setAttribute("data-sidebar-thread-scope", "1:" + ++revision);
+    },
+  ]) {
+    await tick(change);
+    assert.equal(buttons().length, 0);
+    assert.equal(masked(), 0);
+    await tick(() => publish(list, ["a", "b", "c", "travel"]));
+    assert.equal(buttons().length, 1);
+    assert.equal(masked(), 1);
+  }
+  await tick(() => list.setAttribute("data-sidebar-thread-scope", "1:" + revision));
+  assert.equal(masked(), 1);
+  await tick(() => publish(second, undefined, "home"));
+  assert.equal(buttons().length, 2);
+  assert.equal(masked(), 2);
+  await tick(() => second.remove());
+  assert.equal(second.querySelector(".bb-session-groups-source-hidden"), null);
+  assert.equal(masked(), 1);
+  preferences.threadLifecycles = ["archived"];
+  await render();
+  assert.equal(buttons().length, 0);
+  preferences.threadLifecycles = ["active"];
+  await render();
+  await tick();
+  const deferred = Promise.withResolvers();
+  const normalCall = rpc.call;
+  rpc.call = () => deferred.promise;
+  await tick(() => window.dispatchEvent(new window.Event("focus")));
+  rpc.call = normalCall;
+  await tick(() => publish(list, ["travel"]));
+  assert.equal(buttons().length, 0);
+  await tick(() => publish(list, ["a", "b", "c", "travel"]));
+  await tick(() => deferred.resolve({ groups: [] }));
+  assert.equal(buttons().length, 1);
+  const replacement = document.createElement("aside");
+  replacement.innerHTML = separate;
+  await tick(() => {
+    publish(replacement, ["travel"]);
+    list.replaceWith(replacement);
+  });
+  assert.equal(buttons().length, 0);
+  assert.equal(list.querySelector(".bb-session-groups-source-hidden"), null);
+  await tick(() => replacement.replaceWith(list));
+  assert.equal(masked(), 1);
+  opened = undefined;
+  await react.act(async () => list.querySelector("[data-session-group] a").click());
+  assert.equal(opened, "b");
+  inactive = true;
+  const previews = [];
+  let candidates = ["travel", "b"];
+  let delayed;
+  rpc.call = async (method, input) => {
+    if (method === "list_groups")
+      return {
+        groups: inactive ? [{ key: "inactive", label: "Неактивные", collapsed: true, ids: candidates }] : [],
+      };
+    if (method === "preview_archive") {
+      previews.push(input);
+      return (
+        delayed?.promise ?? {
+          threads: [
+            { id: "b", title: "Excluded" },
+            { id: "travel", title: "Travel" },
+          ],
+        }
+      );
+    }
+    if (method === "archive_inactive") {
+      archives.push(input);
+      return { archived: 1, skipped: 0, failed: 0 };
+    }
+  };
+  const showArchive = () => tick(() => document.querySelector(".bb-session-groups-archive").click());
+  const confirm = () => document.querySelectorAll("dialog button")[1].click();
+  await tick(() => publish(list, ["travel"]));
+  await showArchive();
+  assert.deepEqual(previews.at(-1).threadIds, ["travel"]);
+  assert.doesNotMatch(document.querySelector("dialog").textContent, /Excluded/);
+  await tick(() => {
+    publish(list, ["b"]);
+    confirm();
+  });
+  assert.equal(document.querySelector("dialog"), null);
+  await tick(() => publish(list, ["travel"]));
+  delayed = Promise.withResolvers();
+  await showArchive();
+  await tick(() => publish(list, ["travel"]));
+  await tick(() => delayed.resolve({ threads: [{ id: "b", title: "Excluded" }] }));
+  delayed = undefined;
+  assert.equal(document.querySelector("dialog"), null);
+  await showArchive();
+  await tick(() => {
+    registry.delete(list);
+    confirm();
+  });
+  await tick(() => publish(list, ["travel"]));
+  await showArchive();
+  inactive = false;
+  await refresh();
+  assert.equal(document.querySelector("dialog"), null);
+  inactive = true;
+  await tick(() => publish(list, ["travel", "b"]));
+  await showArchive();
+  candidates = ["travel"];
+  await refresh();
+  assert.equal(document.querySelector("dialog"), null);
+  assert.deepEqual(archives, []);
+  await showArchive();
+  await tick(confirm);
+  assert.deepEqual(
+    archives.map((a) => [a.projectId, a.threadIds]),
+    [["B", ["travel"]]],
+  );
+  await react.act(async () => root.render(null));
+  assert.equal(masked(), 0);
+  rpc.call = originalCall;
   assert.ok(Settings);
   const settings = () => react.act(async () => root.render(react.createElement(Settings)));
   await settings();
