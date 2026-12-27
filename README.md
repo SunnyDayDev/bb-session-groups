@@ -148,4 +148,15 @@ npm run spec:check
 
 Для проверки с установленным bb выполните `bb plugin types --check .`, `npm run test:bundle` и `bb plugin publish --check`. Сборка и проверка публикации ничего не устанавливают. Процесс разработки описан в [AGENTS.md](AGENTS.md), ожидаемое поведение — в [OpenSpec](openspec/specs/session-groups/spec.md).
 
+### OpenSpec в Codex
+
+Проект использует схему `spec-driven`. [Конфигурация](openspec/config.yaml) задаёт язык документов, правила подготовки изменений, реализации и архивирования. Навыки Codex из профиля `core` находятся в [.agents/skills](.agents/skills). После `npm ci` можно сразу проверить состояние проекта.
+
+```sh
+npx --no-install openspec list
+npx --no-install openspec list --specs
+```
+
+Чтобы восстановить навыки после удаления или обновить их после смены версии OpenSpec, выполните `npx --no-install openspec init --scope project --tools codex --profile core` в корне проекта.
+
 [Лицензия MIT](LICENSE)
