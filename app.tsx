@@ -5,12 +5,13 @@ import {
   useRpc,
   useSettings,
 } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { SessionGroup } from "./sidebar";
 import type { rpcContract } from "./server";
 import { groupThreads } from "./groups";
+import { listRoot, readScope, scopeAttribute, type ListScope } from "./scope";
 import { syncMasks } from "./masks";
 import { GroupSettings } from "./settings";
 import "./app.css";
@@ -24,12 +25,16 @@ interface SidebarPreferences {
   showRowMetadata: boolean;
 }
 interface ProjectGroup {
+  scope: ListScope;
   projectId: string;
   section: HTMLElement;
   body: HTMLElement;
   archiveButtonClass: string;
 }
 interface ArchiveRequest {
+  scope: ListScope;
+  body: HTMLElement;
+  candidates: ReadonlySet<string>;
   projectId: string;
   trigger: HTMLButtonElement;
 }
@@ -105,7 +110,6 @@ function SessionGroupsSidebar() {
     };
   }, [refresh, threads.length, values?.groups, values?.inactive]);
 
-  const byProject = useMemo(() => groupThreads(threads, snapshot), [threads, snapshot]);
   const providerIcons = useMemo(
     () => new Map(preferences?.showProviderIcons ? providers.map((provider) => [provider.id, provider]) : []),
     [preferences?.showProviderIcons, providers],
@@ -113,7 +117,22 @@ function SessionGroupsSidebar() {
   const showActive = preferences?.threadLifecycles?.includes("active") ?? false;
   const organizeByProject = showActive && preferences?.organizationMode === "project";
 
-  useEffect(() => {
+  const mounts = useMemo(() => {
+    if (!organizeByProject) return [];
+    const byScope = new Map<ListScope, ReturnType<typeof groupThreads<(typeof threads)[number]>>>();
+    return groups.flatMap((mount) => {
+      const { scope, projectId } = mount;
+      let projects = byScope.get(scope);
+      if (!projects) {
+        projects = groupThreads(threads, snapshot, scope.ids);
+        byScope.set(scope, projects);
+      }
+      const rows = projects.get(projectId);
+      return rows ? [{ ...mount, groups: rows }] : [];
+    });
+  }, [groups, threads, snapshot, organizeByProject]);
+
+  useLayoutEffect(() => {
     let frame = 0;
     function sync() {
       frame = 0;
@@ -124,13 +143,20 @@ function SessionGroupsSidebar() {
         );
         for (const section of sections) {
           const projectId = section.dataset.sidebarProjectId ?? personalProject;
-          if (!byProject.has(projectId) || nextGroups.some((g) => g.projectId === projectId)) continue;
+          const scope = readScope(listRoot(section));
+          if (!scope || nextGroups.some((g) => g.scope === scope && g.projectId === projectId)) continue;
           const header = section.querySelector<HTMLElement>('[data-sidebar-sticky-tier="label"]');
           if (!header) continue;
           const body = header.nextElementSibling;
-          if (!(body instanceof HTMLElement) || !body.classList.contains("mt-1")) continue;
+          if (
+            !(body instanceof HTMLElement) ||
+            !body.classList.contains("mt-1") ||
+            listRoot(body) !== scope.root
+          )
+            continue;
           const newThread = header.querySelector('button[aria-label^="New thread"]');
           nextGroups.push({
+            scope,
             projectId,
             section,
             body,
@@ -138,30 +164,37 @@ function SessionGroupsSidebar() {
           });
         }
       }
-      setGroups((previous) =>
-        previous.length === nextGroups.length &&
-        previous.every(
-          (group, index) =>
-            group.projectId === nextGroups[index].projectId &&
-            group.section === nextGroups[index].section &&
-            group.body === nextGroups[index].body &&
-            group.archiveButtonClass === nextGroups[index].archiveButtonClass,
-        )
-          ? previous
-          : nextGroups,
-      );
-
-      syncMasks(document, nextGroups, byProject, masks.current);
+      const same = (group: ProjectGroup, next: ProjectGroup) =>
+        group.scope === next.scope &&
+        group.projectId === next.projectId &&
+        group.section === next.section &&
+        group.body === next.body &&
+        group.archiveButtonClass === next.archiveButtonClass;
+      if (groups.length !== nextGroups.length || !groups.every((g, i) => same(g, nextGroups[i]))) {
+        setGroups(nextGroups);
+        syncMasks(
+          document,
+          mounts.filter((m) => nextGroups.some((n) => same(m, n))),
+          masks.current,
+        );
+      } else {
+        syncMasks(document, mounts, masks.current);
+      }
     }
 
-    const observer = new MutationObserver(() => {
-      if (!frame) frame = requestAnimationFrame(sync);
+    const observer = new MutationObserver((changes) => {
+      if (changes.some((change) => change.attributeName === scopeAttribute)) {
+        cancelAnimationFrame(frame);
+        sync();
+        void refresh();
+      } else if (!frame) frame = requestAnimationFrame(sync);
     });
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: [
+        scopeAttribute,
         "data-sidebar-thread-id",
         "data-sidebar-windowed-nav",
         "aria-expanded",
@@ -174,11 +207,11 @@ function SessionGroupsSidebar() {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [byProject, organizeByProject, showActive]);
+  }, [groups, mounts, organizeByProject, refresh]);
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
-      syncMasks(document, [], new Map(), masks.current);
+      syncMasks(document, [], masks.current);
     },
     [],
   );
@@ -186,6 +219,24 @@ function SessionGroupsSidebar() {
   function toggle(key: string, value: boolean) {
     setExpanded((previous) => new Map(previous).set(key, value));
   }
+
+  function isCurrent(request: ArchiveRequest) {
+    const { trigger, scope, projectId, body, candidates } = request;
+    if (
+      !trigger.isConnected ||
+      !body.contains(trigger) ||
+      readScope(listRoot(trigger)) !== scope ||
+      values?.inactive === false
+    )
+      return false;
+    const mount = mounts.find((m) => m.scope === scope && m.projectId === projectId && m.body === body);
+    const rows = mount?.groups.find((group) => group.key === "inactive")?.threads;
+    return !!rows && rows.length === candidates.size && rows.every((row) => candidates.has(row.id));
+  }
+
+  useLayoutEffect(() => {
+    if (archiveRequest && !isCurrent(archiveRequest)) setArchiveRequest(undefined);
+  });
 
   async function archive(projectId: string, threadIds: string[]) {
     setArchivingProjects((previous) => new Set(previous).add(projectId));
@@ -215,9 +266,8 @@ function SessionGroupsSidebar() {
 
   return (
     <>
-      {groups.map(({ projectId, body, archiveButtonClass }) => {
-        const rows = byProject.get(projectId);
-        if (!body.isConnected || !rows || !organizeByProject) return null;
+      {mounts.map(({ scope, projectId, body, archiveButtonClass, groups: rows }, index) => {
+        if (!body.isConnected) return null;
         return createPortal(
           rows.map((group) => {
             const key = JSON.stringify([projectId, group.key]);
@@ -235,12 +285,21 @@ function SessionGroupsSidebar() {
                 archiveButtonClass={archiveButtonClass}
                 archiving={archivingProjects.has(projectId)}
                 onToggle={() => toggle(key, !open)}
-                onArchive={(trigger) => setArchiveRequest({ projectId, trigger })}
+                onArchive={(trigger) => {
+                  const request = {
+                    projectId,
+                    trigger,
+                    scope,
+                    body,
+                    candidates: new Set(group.threads.map((row) => row.id)),
+                  };
+                  if (isCurrent(request)) setArchiveRequest(request);
+                }}
               />
             );
           }),
           body,
-          projectId,
+          JSON.stringify([index, projectId]),
         );
       })}
       {archiveRequest && (
@@ -250,7 +309,10 @@ function SessionGroupsSidebar() {
             setArchiveRequest(undefined);
             if (archiveRequest.trigger.isConnected) archiveRequest.trigger.focus({ preventScroll: true });
           }}
-          onConfirm={(threadIds) => void archive(archiveRequest.projectId, threadIds)}
+          onConfirm={(threadIds) => {
+            if (isCurrent(archiveRequest)) void archive(archiveRequest.projectId, threadIds);
+            else setArchiveRequest(undefined);
+          }}
         />
       )}
     </>
@@ -282,24 +344,36 @@ function ArchiveDialog({
 
   useEffect(() => {
     let current = true;
-    void rpc.call("preview_archive", { projectId, timeZone: activityZone() }).then(
-      ({ threads }) => {
-        if (!current) return;
-        setThreads(threads);
-        setSummary(
-          threads.length
-            ? `Сессий к архивированию: ${threads.length}`
-            : "Нет сессий для безопасного архивирования.",
-        );
-      },
-      () => {
-        if (current) setSummary("Не удалось получить список неактивных сессий.");
-      },
-    );
+    void rpc
+      .call("preview_archive", {
+        projectId,
+        timeZone: activityZone(),
+        ...(request.scope.ids && { threadIds: [...request.candidates] }),
+      })
+      .then(
+        (result) => {
+          if (
+            !current ||
+            !request.trigger.isConnected ||
+            readScope(listRoot(request.trigger)) !== request.scope
+          )
+            return;
+          const threads = result.threads.filter((row) => request.candidates.has(row.id));
+          setThreads(threads);
+          setSummary(
+            threads.length
+              ? `Сессий к архивированию: ${threads.length}`
+              : "Нет сессий для безопасного архивирования.",
+          );
+        },
+        () => {
+          if (current) setSummary("Не удалось получить список неактивных сессий.");
+        },
+      );
     return () => {
       current = false;
     };
-  }, [projectId, rpc]);
+  }, [projectId, request, rpc]);
 
   function confirm() {
     if (!threads?.length || !dialog.current?.open) return;

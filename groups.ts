@@ -12,13 +12,18 @@ interface Session {
 type Group = z.infer<typeof groupSchema>;
 
 // Keep live sidebar rows and their host actions. The server supplies membership only.
-export function groupThreads<T extends Session>(threads: readonly T[], snapshot: readonly Group[]) {
+export function groupThreads<T extends Session>(
+  threads: readonly T[],
+  snapshot: readonly Group[],
+  allowed?: ReadonlySet<string>,
+) {
   type Rows = Omit<Group, "ids"> & { threads: T[] };
   const projects = new Map<string, Rows[]>();
   const live = new Map(threads.map((thread) => [thread.id, thread]));
   for (const { ids, ...group } of snapshot) {
     const buckets = new Map<string, T[]>();
     for (const id of ids) {
+      if (allowed && !allowed.has(id)) continue;
       const thread = live.get(id);
       if (!thread || thread.isArchived || thread.isHidden) continue;
       live.delete(id);

@@ -184,10 +184,9 @@ test("Маски только после вставки, смешанный ко
     '<html><body><section><div data-sidebar-windowed-item><div data-sidebar-rename-row><a data-sidebar-thread-id="b"></a></div><div data-sidebar-rename-row><a data-sidebar-thread-id="manual"></a></div></div></section></body></html>',
   );
   const body = document.querySelector("section");
-  const group = { body, projectId: "p" };
-  const data = new Map([["p", [{ key: "named:r", threads: [tagged] }]]]);
+  const group = { body, scope: { root: null }, groups: [{ key: "named:r", threads: [tagged] }] };
   const masks = new Set();
-  const sync = () => syncMasks(document, [group], data, masks);
+  const sync = () => syncMasks(document, [group], masks);
   sync();
   assert.equal(masks.size, 0);
   const marker = document.createElement("div");
@@ -302,4 +301,132 @@ test("Сохранение меняет только groups и отклоняе�
   assert.deepEqual(await save("[]"), b);
   assert.deepEqual(writes, [{ groups }]);
   assert.equal(values.inactive, false);
+});
+
+test("Область принадлежит окну и корню, пропавший источник не означает Home", async () => {
+  const { parseHTML } = await import("linkedom");
+  const { listRoot, readScope } = await import("./scope.ts");
+  const first = parseHTML("<aside><section></section></aside>").document;
+  const second = parseHTML("<aside></aside>").document;
+  const a = first.querySelector("aside");
+  const b = second.querySelector("aside");
+  const key = Symbol.for("bb.sidebar.threadScope.v1");
+  const registry = new WeakMap();
+  first.defaultView[key] = registry;
+  assert.equal(listRoot(a), null);
+  a.setAttribute("data-sidebar-thread-scope", "1:2");
+  b.setAttribute("data-sidebar-thread-scope", "1:2");
+  const snapshot = { revision: 2, state: "ready", threadIds: ["b"] };
+  registry.set(a, snapshot);
+  registry.set(b, snapshot);
+  // linkedom shares the global object across windows. Use distinct owner views.
+  const other = { ownerDocument: { defaultView: { [key]: new WeakMap() } }, getAttribute: () => "1:2" };
+  registry.set(other, snapshot);
+  assert.equal(readScope(other), null);
+  assert.equal(listRoot(a.firstElementChild), a);
+  const scope = readScope(a);
+  assert.deepEqual([...scope.ids], ["b"]);
+  assert.equal(readScope(a), scope);
+  registry.delete(a);
+  assert.equal(readScope(a), null);
+  a.removeAttribute("data-sidebar-thread-scope");
+  assert.equal(listRoot(a.firstElementChild), a);
+  assert.equal(readScope(a), null);
+  for (const [marker, data] of [
+    ["1:1", { ...snapshot, revision: 1 }],
+    ["2:3", { ...snapshot, revision: 3 }],
+    ["1:4", { ...snapshot, revision: 5 }],
+    ["1:6", { ...snapshot, revision: 6, threadIds: ["b", null] }],
+    ["1:7", { revision: 7, state: "home", threadIds: [] }],
+    [
+      "1:8",
+      {
+        get revision() {
+          throw Error();
+        },
+      },
+    ],
+  ]) {
+    a.setAttribute("data-sidebar-thread-scope", marker);
+    registry.set(a, data);
+    assert.equal(readScope(a), null);
+  }
+  assert.ok(readScope(b).ids.has("b"));
+});
+
+test("Область ограничивает все группы до подсчёта и сохраняет проекты и приоритет", async () => {
+  const { groupThreads } = await import("./groups.ts");
+  const rows = [tagged, old, { ...old, id: "r", projectId: "q", title: "Match" }, { ...old, id: "excluded" }];
+  const rules = [
+    { name: "first", match: { projectId: "q" } },
+    { name: "second", match: { titleContains: "Match" } },
+  ];
+  for (const inactive of [true, false]) {
+    const { rpc } = harness(rows, { b: { sessionGroup: "tag" } }, rules, inactive);
+    const { groups } = await rpc.list_groups(target);
+    const projects = groupThreads(rows, groups, new Set(["r", "b", "root", "unknown", "b"]));
+    assert.deepEqual(
+      projects.get("q").map((g) => g.key),
+      ["named:first"],
+    );
+    assert.deepEqual(
+      projects.get("p").map((g) => g.threads.map((t) => t.id)),
+      inactive ? [["b"], ["root"]] : [["b"]],
+    );
+    assert.equal(groupThreads(rows, groups, new Set()).size, 0);
+    assert.equal(
+      groupThreads(
+        rows.map((t) => ({ ...t, isHidden: t.id === "b", isArchived: t.id === "r" })),
+        groups,
+        new Set(["r", "b"]),
+      ).size,
+      0,
+    );
+  }
+});
+
+test("Предпросмотр ограничен ID после проверки проекта и всех связей", async () => {
+  const { rpcContract } = await import("./server.ts");
+  const rows = [
+    { ...old, title: "Исключённая", parentThreadId: "a" },
+    { ...old, id: "a", projectId: "A" },
+    { ...old, id: "travel", title: "Поездка" },
+    { ...old, id: "other", projectId: "A" },
+  ];
+  const { rpc, calls } = harness(rows);
+  const threadIds = ["travel", "travel", "other", "unknown"];
+  assert.deepEqual((await rpc.preview_archive({ ...target, threadIds })).threads, [
+    { id: "travel", title: "Поездка" },
+  ]);
+  assert.deepEqual((await rpc.preview_archive({ ...target, threadIds: [] })).threads, []);
+  assert.equal((await rpc.preview_archive(target)).threads.length, 2);
+  assert.throws(() => rpcContract.preview_archive.input.parse({ ...target, threadIds: [""] }));
+  assert.throws(() => rpcContract.preview_archive.input.parse({ ...target, threadIds: "travel" }));
+  const parent = { ...target, projectId: "A", threadIds: ["a"] };
+  assert.deepEqual((await rpc.preview_archive(parent)).threads, []);
+  await rpc.archive_inactive(parent);
+  await rpc.archive_inactive({ ...target, threadIds });
+  assert.deepEqual(calls, ["travel"]);
+});
+
+test("Новая активность и скрытый потомок за пределами списка защищают следующие ID", async () => {
+  const rows = [old, { ...old, id: "active" }, { ...old, id: "parent" }];
+  const { rpc, threads } = harness(rows);
+  const threadIds = rows.map((t) => t.id);
+  const calls = [];
+  threads.archive = async ({ threadId }) => {
+    calls.push(threadId);
+    rows[1].hasPendingInteraction = true;
+    rows.push(
+      { ...old, id: "middle", parentThreadId: "parent", archivedAt: 4 },
+      { ...old, id: "child", projectId: "other", visibility: "hidden", parentThreadId: "middle" },
+    );
+    return { archivedThreadIds: [threadId] };
+  };
+  assert.deepEqual(await rpc.archive_inactive({ ...target, threadIds }), {
+    archived: 1,
+    skipped: 2,
+    failed: 0,
+  });
+  assert.deepEqual(calls, ["root"]);
 });

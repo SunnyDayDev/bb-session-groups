@@ -17,6 +17,7 @@ const timeZone = z
     }
   });
 const projectId = z.string().min(1).max(128);
+const threadIds = z.array(z.string().min(1).max(128));
 const target = z.object({ timeZone, projectId });
 const snapshot = z.object({
   groups: z.array(groupSchema),
@@ -31,13 +32,13 @@ export const rpcContract = defineRpcContract({
     output: snapshot,
   },
   preview_archive: {
-    input: target,
+    input: target.extend({ threadIds: threadIds.optional() }),
     output: z.object({
       threads: z.array(z.object({ id: z.string(), title: z.string() })),
     }),
   },
   archive_inactive: {
-    input: target.extend({ threadIds: z.array(z.string().min(1).max(128)).min(1) }),
+    input: target.extend({ threadIds: threadIds.min(1) }),
     output: z.object({ archived: z.number(), skipped: z.number(), failed: z.number() }),
   },
 });
@@ -119,10 +120,12 @@ export default function plugin(bb: BbPluginApi) {
       const { groups } = await loadPlan(timeZone, false);
       return { groups };
     },
-    async preview_archive({ projectId, timeZone }) {
+    async preview_archive({ projectId, timeZone, threadIds }) {
+      // Narrow only the result. A hidden descendant outside the list still blocks its ancestors.
+      const candidates = threadIds && new Set(threadIds);
       return {
         threads: (await loadPlan(timeZone)).plan
-          .filter((thread) => thread.projectId === projectId)
+          .filter((thread) => thread.projectId === projectId && (!candidates || candidates.has(thread.id)))
           .map(({ id, title, titleFallback }) => ({
             id,
             title: title ?? titleFallback ?? "Сессия без названия",

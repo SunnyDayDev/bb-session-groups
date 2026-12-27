@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-session-groups",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "engines": {
     "bb": ">=0.52",
@@ -51,7 +51,8 @@
     "archive"
   ],
   "bbMarketplace": {
-    "category": "thread-management"
+    "category": "thread-management",
+    "screenshots": ["./screenshots/review.png"]
   },
   "repository": {
     "type": "git",
