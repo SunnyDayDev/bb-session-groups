@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { SessionGroup } from "./sidebar";
 import type { rpcContract } from "./server";
-import { groupThreads } from "./groups";
+import { groupThreads, isUnpinned } from "./groups";
 import { listRoot, readScope, scopeAttribute, type ListScope } from "./scope";
 import { syncMasks } from "./masks";
 import { GroupSettings } from "./settings";
@@ -45,7 +45,7 @@ const activityZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "
 function SessionGroupsSidebar() {
   const rpc = useRpc<Methods>();
   const { values } = useSettings();
-  const { threads } = experimental_useSidebarThreads();
+  const { threads, status } = experimental_useSidebarThreads();
   const { providers } = experimental_useProviders();
   const [snapshot, setSnapshot] = useState<Snapshot>([]);
   const [preferences, setPreferences] = useState<SidebarPreferences>();
@@ -54,6 +54,25 @@ function SessionGroupsSidebar() {
   const [archiveRequest, setArchiveRequest] = useState<ArchiveRequest>();
   const [archivingProjects, setArchivingProjects] = useState<ReadonlySet<string>>(new Set());
   const masks = useRef(new Set<HTMLElement>());
+
+  // Pinning can change membership without changing the number or order of rows.
+  const { protectedIds, pinKey } = useMemo(() => {
+    const ids = threads.filter((row) => !isUnpinned(row)).map((row) => row.id);
+    return { protectedIds: new Set(ids), pinKey: JSON.stringify(ids.sort()) };
+  }, [threads]);
+
+  // Don't restore stale membership on unpin while the next RPC is in flight.
+  useLayoutEffect(() => {
+    const inactive = snapshot.find((group) => group.key === "inactive");
+    if (!inactive) return;
+    if (status !== "ready") {
+      setSnapshot(snapshot.filter((group) => group !== inactive));
+      return;
+    }
+    if (!protectedIds.size || !inactive.ids.some((id) => protectedIds.has(id))) return;
+    const ids = inactive.ids.filter((id) => !protectedIds.has(id));
+    setSnapshot(snapshot.map((group) => (group === inactive ? { ...group, ids } : group)));
+  }, [protectedIds, snapshot, status]);
 
   const generation = useRef(0);
   const refresh = useCallback(async () => {
@@ -108,7 +127,7 @@ function SessionGroupsSidebar() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [refresh, threads.length, values?.groups, values?.inactive]);
+  }, [refresh, threads.length, pinKey, status, values?.groups, values?.inactive]);
 
   const providerIcons = useMemo(
     () => new Map(preferences?.showProviderIcons ? providers.map((provider) => [provider.id, provider]) : []),
@@ -134,6 +153,7 @@ function SessionGroupsSidebar() {
 
   useLayoutEffect(() => {
     let frame = 0;
+    let disposed = false;
     function sync() {
       frame = 0;
       const nextGroups: ProjectGroup[] = [];
@@ -151,6 +171,7 @@ function SessionGroupsSidebar() {
           if (
             !(body instanceof HTMLElement) ||
             !body.classList.contains("mt-1") ||
+            body.closest('[data-sidebar-visibility-group="pinned"]') ||
             listRoot(body) !== scope.root
           )
             continue;
@@ -183,6 +204,7 @@ function SessionGroupsSidebar() {
     }
 
     const observer = new MutationObserver((changes) => {
+      if (disposed) return;
       if (changes.some((change) => change.attributeName === scopeAttribute)) {
         cancelAnimationFrame(frame);
         sync();
@@ -199,11 +221,13 @@ function SessionGroupsSidebar() {
         "data-sidebar-windowed-nav",
         "aria-expanded",
         "data-sidebar-project-id",
+        "data-sidebar-visibility-group",
         "data-sidebar-sticky-tier",
       ],
     });
     sync();
     return () => {
+      disposed = true;
       observer.disconnect();
       cancelAnimationFrame(frame);
     };

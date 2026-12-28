@@ -19,6 +19,7 @@ export function inactivityWindow(timeZone: string, now = Date.now()) {
 
   return (thread: Thread, lastUpdatedAt = thread.updatedAt) =>
     thread.archivedAt === null &&
+    thread.pinnedAt === null &&
     (thread.runtime.displayStatus === "idle" || thread.runtime.displayStatus === "error") &&
     !thread.hasPendingInteraction &&
     thread.queuedWork === "none" &&

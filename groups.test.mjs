@@ -9,6 +9,7 @@ const old = {
   originPluginId: null,
   visibility: "visible",
   archivedAt: null,
+  pinnedAt: null,
   createdAt: 1,
   updatedAt: 2,
   latestAttentionAt: 0,
@@ -45,6 +46,7 @@ function harness(rows, metadata = {}, groups = [], inactive = true) {
   };
   plugin({
     sdk: { threads },
+    log: { warn() {} },
     settings: {
       define: (defs) => {
         settings = defs;
@@ -55,6 +57,127 @@ function harness(rows, metadata = {}, groups = [], inactive = true) {
   });
   return { rpc, calls, batches, threads, settings };
 }
+
+test("Закрепление A оставляет в неактивных, предпросмотре и прямом архиве только B", async () => {
+  const { rpc, calls } = harness([
+    { ...old, id: "a", title: "A", pinnedAt: 1 },
+    { ...old, id: "b", title: "B" },
+  ]);
+  const both = { ...target, threadIds: ["a", "b"] };
+  const { groups } = await rpc.list_groups(target);
+  const project = await rpc.preview_archive(target);
+  const selection = await rpc.preview_archive(both);
+  const result = await rpc.archive_inactive(both);
+  const preview = { threads: [{ id: "b", title: "B" }] };
+  assert.deepEqual(
+    { groups, project, selection, result, calls },
+    {
+      groups: [{ key: "inactive", label: "Неактивные", collapsed: true, ids: ["b"] }],
+      project: preview,
+      selection: preview,
+      result: { archived: 1, skipped: 1, failed: 0 },
+      calls: ["b"],
+    },
+  );
+});
+
+test("После открепления состав и предпросмотр зависят от новой даты обновления", async () => {
+  const row = { ...old, pinnedAt: 1 };
+  const { rpc } = harness([row]);
+  const check = async (ids) => {
+    const { groups } = await rpc.list_groups(target);
+    assert.deepEqual(
+      groups.flatMap((group) => group.ids),
+      ids,
+    );
+    const { threads } = await rpc.preview_archive(target);
+    assert.deepEqual(
+      threads.map((thread) => thread.id),
+      ids,
+    );
+  };
+  await check([]);
+  row.pinnedAt = null;
+  row.updatedAt = Date.now();
+  await check([]);
+  row.updatedAt = old.updatedAt;
+  await check([old.id]);
+});
+
+test("Закрепление после просмотра и во время архива пропускает только защищённые ID", async () => {
+  const rows = ["a", "b", "c", "d"].map((id) => ({ ...old, id }));
+  const { rpc, calls, threads } = harness(rows);
+  const threadIds = (await rpc.preview_archive(target)).threads.map((row) => row.id);
+  assert.deepEqual(threadIds, ["a", "b", "c", "d"]);
+  rows[0].pinnedAt = 0;
+  const archive = threads.archive;
+  threads.archive = async (input) => {
+    if (input.threadId === "b") rows[2].pinnedAt = 2;
+    return archive(input);
+  };
+  assert.deepEqual(await rpc.archive_inactive({ ...target, threadIds }), {
+    archived: 2,
+    skipped: 2,
+    failed: 0,
+  });
+  assert.deepEqual(calls, ["b", "d"]);
+});
+
+test("Неизвестное закрепление исключает сессию, живой потомок вне области защищает предка", async () => {
+  for (const pinnedAt of [0, undefined, "invalid"]) {
+    const { rpc, calls } = harness([
+      old,
+      { ...old, id: "child", pinnedAt },
+      { ...old, id: "middle", archivedAt: 4, parentThreadId: old.id },
+      { ...old, id: "outside", pinnedAt, projectId: "q", parentThreadId: "middle" },
+    ]);
+    assert.deepEqual(
+      (await rpc.list_groups(target)).groups.map((group) => group.ids),
+      [[old.id]],
+    );
+    const input = { ...target, threadIds: [old.id, "child"] };
+    assert.deepEqual((await rpc.preview_archive(input)).threads, []);
+    assert.deepEqual(await rpc.archive_inactive(input), { archived: 0, skipped: 2, failed: 0 });
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("Ошибка повторного чтения списка не разрешает архив по прежнему составу", async () => {
+  const { rpc, calls, threads } = harness([old]);
+  const input = { ...target, threadIds: [old.id] };
+  assert.equal((await rpc.preview_archive(input)).threads.length, 1);
+  const list = threads.list;
+  let checked = false;
+  threads.list = async (query) => {
+    if (checked) throw Error("offline");
+    if (query.archived) checked = true;
+    return list(query);
+  };
+  assert.deepEqual(await rpc.archive_inactive(input), { archived: 0, skipped: 0, failed: 1 });
+  await assert.rejects(rpc.preview_archive(input), /offline/);
+  await assert.rejects(rpc.list_groups(target), /offline/);
+  assert.deepEqual(calls, []);
+});
+
+test("У закреплённых сессий сохраняется приоритет метки и первого правила", async () => {
+  const { rpc } = harness(
+    [
+      { ...old, pinnedAt: 1 },
+      { ...tagged, pinnedAt: 2 },
+    ],
+    { b: { sessionGroup: "tag" } },
+    ["first", "second"].map((name) => ({ name, match: { projectId: "p" } })),
+  );
+  assert.deepEqual(
+    (await rpc.list_groups(target)).groups.map((group) => [group.key, group.ids]),
+    [
+      ["named:first", [old.id]],
+      ["named:tag", ["b"]],
+    ],
+  );
+  assert.deepEqual((await rpc.preview_archive(target)).threads, []);
+});
+
 test("Метка объединяет создателей, не раскрывает метаданные и имеет приоритет над правилами", async () => {
   const rows = [
     old,
@@ -176,6 +299,27 @@ test("Порядок, дубликаты и изоляция проектов", 
       ["c"],
     );
   }
+});
+test("Устаревший снимок не переносит закреплённые и непроверенные строки в неактивные", async () => {
+  const { groupThreads } = await import("./groups.ts");
+  const rows = [
+    { ...old, id: "flag", isPinned: true },
+    { ...old, id: "time", isPinned: false, pinnedAt: 0 },
+    { ...old, id: "unknown", isPinned: undefined },
+    { ...old, id: "missing", isPinned: false, pinnedAt: undefined },
+    { ...old, id: "named", isPinned: true, pinnedAt: 1 },
+    { ...old, isPinned: false },
+  ];
+  const groups = [
+    { key: "named:inactive", ids: ["named"] },
+    { key: "inactive", ids: rows.map((row) => row.id) },
+  ];
+  assert.deepEqual(
+    groupThreads(rows, groups)
+      .get("p")
+      .map((g) => g.threads.map((t) => t.id)),
+    [["named"], [old.id]],
+  );
 });
 test("Маски только после вставки, смешанный контейнер и замена DOM", async () => {
   const { parseHTML } = await import("linkedom");
@@ -356,7 +500,12 @@ test("Область принадлежит окну и корню, пропав
 
 test("Область ограничивает все группы до подсчёта и сохраняет проекты и приоритет", async () => {
   const { groupThreads } = await import("./groups.ts");
-  const rows = [tagged, old, { ...old, id: "r", projectId: "q", title: "Match" }, { ...old, id: "excluded" }];
+  const rows = [
+    tagged,
+    { ...old, isPinned: false },
+    { ...old, id: "r", projectId: "q", title: "Match" },
+    { ...old, id: "excluded" },
+  ];
   const rules = [
     { name: "first", match: { projectId: "q" } },
     { name: "second", match: { titleContains: "Match" } },
