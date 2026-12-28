@@ -5,6 +5,7 @@ import { parseHTML } from "linkedom";
 import * as react from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import * as reactDom from "react-dom";
+import * as zod from "zod";
 
 test("Список сессий и редактор групп в интерфейсе bb", async (t) => {
   const { window } = parseHTML(`<html><body><main></main><section data-sidebar-project-id="p">
@@ -61,20 +62,29 @@ test("Список сессий и редактор групп в интерфе
       };
     },
   };
-  const b = { id: "b", originPluginId: "example", projectId: "p", updatedAt: 2 };
+  const b = {
+    id: "b",
+    originPluginId: "example",
+    projectId: "p",
+    updatedAt: 2,
+    isPinned: false,
+    pinnedAt: null,
+  };
   let threads = [b, { ...b, id: "i", originPluginId: null }];
+  let status = "ready";
   const empty = () => null;
   let opened;
   globalThis.__bbPluginRuntime = {
     react,
     reactDom,
     jsxRuntime,
+    zod,
     sonner: {},
     pluginSdkApp: {
       definePluginApp: (f) => f,
       useRpc: () => rpc,
       useSettings: () => ({ values: { groups: raw, inactive } }),
-      experimental_useSidebarThreads: () => ({ threads, projects: [], sections: [] }),
+      experimental_useSidebarThreads: () => ({ status, threads, projects: [], sections: [] }),
       experimental_useProviders: () => ({ providers: [] }),
       useBbContext: () => ({}),
       useSdk: empty,
@@ -385,6 +395,116 @@ test("Список сессий и редактор групп в интерфе
   );
   await react.act(async () => root.render(null));
   assert.equal(masked(), 0);
+  list.remove();
+
+  await t.test("Закрепление последнего кандидата снимает маску и отменяет устаревший диалог", async () => {
+    const sidebar = document.createElement("aside");
+    sidebar.innerHTML =
+      `<section data-sidebar-visibility-group="pinned">
+      <header data-sidebar-sticky-tier="label"></header><div class="mt-1">
+      <div data-sidebar-rename-row><a href="/projects/p/threads/a" data-sidebar-thread-id="a"></a></div>
+      </div></section>` + section("p", ["b"]);
+    document.body.append(sidebar);
+    const pinned = sidebar.firstElementChild;
+    const project = sidebar.lastElementChild;
+    const row = project.querySelector("[data-sidebar-rename-row]");
+    const a = { ...b, id: "a", isPinned: true, pinnedAt: 1 };
+    threads = [a, b];
+    candidates = ["b"];
+    archives.length = 0;
+    await render();
+    await tick();
+    const checkProject = () => {
+      assert.equal(
+        pinned.querySelectorAll(
+          "[data-session-group], .bb-session-groups-archive, .bb-session-groups-source-hidden",
+        ).length,
+        0,
+      );
+      assert.equal(pinned.querySelector("a").getAttribute("href"), "/projects/p/threads/a");
+      assert.equal(project.querySelector("button[aria-expanded]")?.textContent, "ZzНеактивные (1)");
+      assert.equal(project.querySelectorAll(".bb-session-groups-archive").length, 1);
+      assert.equal(masked(), 1);
+    };
+    checkProject();
+    await tick(() => publish(sidebar, undefined, "home"));
+    checkProject();
+    await tick(() => publish(sidebar, ["a"]));
+    assert.equal(buttons().length, 0);
+    assert.equal(masked(), 0);
+    await tick(() => publish(sidebar, ["a", "b"]));
+    checkProject();
+    await tick(() => buttons()[0].click());
+    const groupIds = () =>
+      [...sidebar.querySelectorAll("[data-session-group] a")].map((link) => link.dataset.sidebarThreadId);
+    assert.deepEqual(groupIds(), ["b"]);
+
+    for (const waitForPreview of [false, true]) {
+      if (waitForPreview) delayed = Promise.withResolvers();
+      await showArchive();
+      assert.deepEqual(previews.at(-1).threadIds, ["b"]);
+      const submit = document.querySelectorAll("dialog button")[1];
+      assert.equal(submit.disabled, waitForPreview);
+      const stale = Promise.withResolvers();
+      const call = rpc.call;
+      rpc.call = (method, input) => (method === "list_groups" ? stale.promise : call(method, input));
+      await refresh();
+      threads = [a, { ...b, isPinned: true, pinnedAt: 2 }];
+      pinned.querySelector(".mt-1").append(row);
+      await render();
+      await tick(() => submit.click());
+      assert.deepEqual(archives, []);
+      assert.equal(document.querySelectorAll("dialog").length, 0);
+      assert.equal(masked(), 0);
+      assert.equal(buttons().length, 0);
+      await tick(() => {
+        delayed?.resolve({ threads: [{ id: "b", title: "B" }] });
+        stale.resolve({
+          groups: [{ key: "inactive", label: "Неактивные", collapsed: true, ids: ["a", "b"] }],
+        });
+      });
+      delayed = undefined;
+      rpc.call = call;
+      await render();
+      assert.equal(
+        document.querySelectorAll("dialog, .bb-session-groups-archive, [data-session-group]").length,
+        0,
+      );
+      assert.equal(masked(), 0);
+      assert.deepEqual(archives, []);
+
+      const afterUnpin = Promise.withResolvers();
+      rpc.call = (method, input) => (method === "list_groups" ? afterUnpin.promise : call(method, input));
+      threads = [a, b];
+      project.querySelector(".mt-1").append(row);
+      await render();
+      assert.equal(buttons().length, 0);
+      assert.equal(masked(), 0);
+      rpc.call = call;
+      await tick(() => afterUnpin.resolve(call("list_groups")));
+      checkProject();
+      assert.deepEqual(groupIds(), ["b"]);
+    }
+
+    await showArchive();
+    status = "error";
+    await render();
+    assert.equal(document.querySelectorAll("dialog, [data-session-group]").length, 0);
+    assert.equal(masked(), 0);
+    status = "ready";
+    await render();
+    checkProject();
+
+    // Simulate a project ID shared by Pinned and the ordinary section.
+    await tick(() => (pinned.dataset.sidebarProjectId = "p"));
+    checkProject();
+    await tick(() => project.remove());
+    assert.equal(masked(), 0);
+    assert.equal(buttons().length, 0);
+    await react.act(async () => root.render(null));
+    sidebar.remove();
+  });
+
   rpc.call = originalCall;
   assert.ok(Settings);
   const settings = () => react.act(async () => root.render(react.createElement(Settings)));

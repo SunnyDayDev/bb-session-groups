@@ -7,9 +7,15 @@ interface Session {
   updatedAt: number;
   isArchived: boolean;
   isHidden: boolean;
+  isPinned: boolean;
+  pinnedAt: number | null;
 }
 
 type Group = z.infer<typeof groupSchema>;
+
+export function isUnpinned(thread: Session) {
+  return thread.isPinned === false && thread.pinnedAt === null;
+}
 
 // Keep live sidebar rows and their host actions. The server supplies membership only.
 export function groupThreads<T extends Session>(
@@ -26,6 +32,7 @@ export function groupThreads<T extends Session>(
       if (allowed && !allowed.has(id)) continue;
       const thread = live.get(id);
       if (!thread || thread.isArchived || thread.isHidden) continue;
+      if (group.key === "inactive" && !isUnpinned(thread)) continue;
       live.delete(id);
       const rows = buckets.get(thread.projectId) ?? [];
       rows.push(thread);
